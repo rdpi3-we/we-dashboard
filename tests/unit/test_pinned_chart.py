@@ -81,7 +81,7 @@ def test_not_pinned_keeps_height(calls):
 def test_pinned_shrinks_height(calls):
     fig = _fig(500)
     components.render_chart(fig, "ts", pinned=True)
-    assert fig.layout.height == PINNED_CHART_HEIGHT == 360
+    assert fig.layout.height == PINNED_CHART_HEIGHT == 432
 
 
 @pytest.mark.parametrize("pinned", [False, True])
