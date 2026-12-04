@@ -81,7 +81,8 @@ from modules.privilege_manager import (
 from modules.components import (
     prepare_comment_data, apply_grouping_filters,
     render_action_candidates, render_concern_section, render_comment_section,
-    render_comments_and_signals, filter_signal_by_selection
+    render_comments_and_signals, filter_signal_by_selection,
+    render_chart, pinned_chart_css
 )
 
 # ページ設定
@@ -230,6 +231,7 @@ if uploaded_file is not None:
 - **表示指標**：ワーク・エンゲージメント総合値、活力／熱意／没頭の構成要素値の選択
 - **表示カテゴリ**：表示をグルーピングするカテゴリの選択
 - **組織・職位の基準**：部門・部署・課・チーム・プロジェクト・職位を「現在」の値で見るか「測定当時」（回答した月時点）の値で見るかの切り替え
+- **グラフを画面上部に固定**：下にスクロールしてもグラフを画面の上部に残す（分布タブを除く）
 - **フィルター設定**：表示データを部署などの属性でフィルターする
 - **データ**：工数データファイルのアップロード
 
@@ -400,6 +402,19 @@ if uploaded_file is not None:
             # columns are therefore never empty for leave members anymore, so there is
             # nothing left to restore. See docs/LEAVE_MEMBER_TOGGLE.md.
 
+        # ── グラフを画面上部に固定 (checkbox) ──
+        # 下へスクロールしてもグラフを画面上部に残す。対象は分布タブ以外のグラフ
+        # （render_chart）。固定中は表を見る領域を確保するためグラフの高さを縮める。
+        # ログアウトでリセットしない表示設定（modules/auth.py のリセット対象外）。
+        if "pin_charts" not in st.session_state:
+            st.session_state["pin_charts"] = False
+        pin_charts = st.sidebar.checkbox(
+            "グラフを画面上部に固定",
+            key="pin_charts",
+            help="下にスクロールしても、グラフを画面の上部に残します（分布タブを除く）。"
+                 "固定中はグラフの高さを少し低くします。"
+        )
+
         # Unified organization filters (cascading dropdowns)
         # 表示カテゴリ and leave checkbox are already rendered above
         from modules.filter_helpers import render_unified_sidebar_filters
@@ -496,6 +511,11 @@ if uploaded_file is not None:
             </style>
         """, unsafe_allow_html=True)
 
+        # グラフの固定表示（サイドバーの「グラフを画面上部に固定」）。
+        # st.context.theme.type は古い Streamlit では無いので getattr で守る。
+        if pin_charts:
+            st.html(pinned_chart_css(getattr(st.context.theme, "type", None)))
+
         tabs = st.tabs(tab_labels)
         tab_map = dict(zip(tab_labels, tabs))
 
@@ -571,7 +591,7 @@ if uploaded_file is not None:
                     f'{METRIC_LABELS.get(selected_metric, selected_metric)}推移',
                     ts_group_choice if ts_group_choice != 'なし' else None
                 )
-                st.plotly_chart(fig, **PLOTLY_CHART_KWARGS)
+                render_chart(fig, "ts", pin_charts)
 
                 # Display measured values section (collapsible)
                 with st.expander("計測値", expanded=False):
@@ -673,7 +693,7 @@ if uploaded_file is not None:
                                 f"{METRIC_LABELS.get(selected_metric, selected_metric)}: %{{y:.1f}}<extra></extra>"
                             )
                         )
-                        st.plotly_chart(fig, **PLOTLY_CHART_KWARGS)
+                        render_chart(fig, "gc_no_group", pin_charts)
 
                     # Display measured values section (collapsible)
                     with st.expander("計測値", expanded=False):
@@ -710,7 +730,7 @@ if uploaded_file is not None:
                         comparison_group,
                         selected_period_label
                     )
-                    st.plotly_chart(comparison_fig, **PLOTLY_CHART_KWARGS)
+                    render_chart(comparison_fig, "gc_grouped", pin_charts)
 
                     # Display measured values section (collapsible)
                     with st.expander("計測値", expanded=False):
@@ -860,7 +880,7 @@ if uploaded_file is not None:
                                     "比率: %{customdata[2]:.1f}%<extra></extra>"
                                 )
                             )
-                            st.plotly_chart(fig, **PLOTLY_CHART_KWARGS)
+                            render_chart(fig, "eval_ratio_no_group", pin_charts)
 
                             with st.expander("計測値", expanded=False):
                                 eval_measured = format_evaluation_measured_data(
@@ -874,7 +894,7 @@ if uploaded_file is not None:
                             selected_metric,
                             selected_period_label
                         )
-                        st.plotly_chart(fig_heat, **PLOTLY_CHART_KWARGS)
+                        render_chart(fig_heat, "eval_ratio_grouped", pin_charts)
 
                         with st.expander("計測値", expanded=False):
                             eval_measured = format_evaluation_measured_data(
@@ -917,10 +937,9 @@ if uploaded_file is not None:
                             title='ワーク･エンゲージメント構成要素',
                             height=500
                         )
-                        st.plotly_chart(
-                            fig,
-                            width='stretch',
-                            config=RADAR_CHART_CONFIG
+                        render_chart(
+                            fig, "eval_radar_no_group", pin_charts,
+                            width='stretch', config=RADAR_CHART_CONFIG
                         )
 
                         with st.expander("計測値", expanded=False):
@@ -932,10 +951,9 @@ if uploaded_file is not None:
                             evaluation_group,
                             f'{GROUPING_LABEL_MAP.get(evaluation_group, evaluation_group)}別ワーク･エンゲージメント構成要素'
                         )
-                        st.plotly_chart(
-                            fig_radar,
-                            width='stretch',
-                            config=RADAR_CHART_CONFIG
+                        render_chart(
+                            fig_radar, "eval_radar_grouped", pin_charts,
+                            width='stretch', config=RADAR_CHART_CONFIG
                         )
 
                         with st.expander("計測値", expanded=False):
@@ -1017,7 +1035,7 @@ if uploaded_file is not None:
             # Render individual's data
             if selected_individual:
                 fig_ind = create_individual_trend(individual_df, selected_individual)
-                st.plotly_chart(fig_ind, **PLOTLY_CHART_KWARGS)
+                render_chart(fig_ind, "individual", pin_charts)
 
                 ind_data = individual_df[individual_df['name'] == selected_individual]
 
@@ -1347,6 +1365,7 @@ else:
     - **表示指標**：ワーク・エンゲージメント総合値、活力／熱意／没頭の構成要素値の選択
     - **表示カテゴリ**：表示をグルーピングするカテゴリの選択
     - **組織・職位の基準**：部門・部署・課・チーム・プロジェクト・職位を「現在」の値で見るか「測定当時」（回答した月時点）の値で見るかの切り替え
+    - **グラフを画面上部に固定**：下にスクロールしてもグラフを画面の上部に残す（分布タブを除く）
     - **フィルター設定**：表示データを部署などの属性でフィルターする
     - **データ**：工数データファイルのアップロード
 
