@@ -70,6 +70,11 @@ RADAR_CHART_CONFIG = {
     "modeBarButtonsToAdd": ["resetCameraDefault"]
 }
 
+# グラフを画面上部に固定するオプション（サイドバー「グラフを画面上部に固定」）。
+# 固定中は下の表を見る領域を確保するためグラフの高さを縮める。
+PINNED_CHART_HEIGHT = 360
+PINNED_CHART_KEY_PREFIX = "pinned_chart_"
+
 DATAFRAME_KWARGS = {"width": "stretch", "hide_index": True}
 
 # Metric labels

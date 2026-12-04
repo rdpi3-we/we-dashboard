@@ -5,6 +5,7 @@ This module consolidates duplicated patterns from app.py into reusable functions
 - Comment section rendering (幹部職に伝えたいこと, 気になった出来事や気づき)
 - Action candidates rendering (アクション対象候補)
 - Comment data preparation
+- Chart rendering with optional pinning to the top of the viewport (render_chart)
 """
 
 import streamlit as st
@@ -12,7 +13,10 @@ import pandas as pd
 from typing import Optional, List, Dict, Any
 
 from modules.signal_processing import get_signal_data, render_signal_table, render_signal_popovers
-from modules.config import SIGNAL_TABLE_COLUMNS, ORG_FILTER_COLUMNS
+from modules.config import (
+    SIGNAL_TABLE_COLUMNS, ORG_FILTER_COLUMNS,
+    PLOTLY_CHART_KWARGS, PINNED_CHART_HEIGHT, PINNED_CHART_KEY_PREFIX,
+)
 from modules.privilege_manager import filter_dataframe_by_scope
 from modules.utils import GROUP_ORDER_MAP
 import sys
@@ -25,6 +29,45 @@ else:
         load_responses, post_response, get_responses_for_comment, make_comment_key
     )
 from modules.auth import get_current_user, get_current_display_name
+
+
+def pinned_chart_css(theme_type: Optional[str] = None) -> str:
+    """グラフを画面上部に固定する <style> ブロックを返す（純関数）。
+
+    sticky は ``st.container(key=...)`` の箱そのものではなく、それを包む
+    ``stLayoutWrapper`` にかける。Streamlit は key 付きの箱を同じ高さの
+    stLayoutWrapper で包むため、内側にかけると親の中で動ける余地がなく固定されない。
+    ``data-testid`` は Streamlit 自身が付与する属性（data-baseweb 等の内部実装には頼らない）。
+
+    ``top`` は Streamlit のヘッダー（固定・高さ 60px）の下端に合わせる。
+    背景色は固定中に下の表が透けないよう不透明にする（theme_type が "dark" 以外は
+    ``.streamlit/config.toml`` の backgroundColor と同じ白）。
+    """
+    background = "#0e1117" if theme_type == "dark" else "#ffffff"
+    return f"""<style>
+[data-testid="stLayoutWrapper"]:has(> [class*="st-key-{PINNED_CHART_KEY_PREFIX}"]) {{
+    position: sticky;
+    top: 3.75rem;
+    z-index: 5;
+    background-color: {background};
+    border-bottom: 1px solid rgba(128, 128, 128, 0.35);
+    padding-bottom: 4px;
+}}
+</style>"""
+
+
+def render_chart(fig, key: str, pinned: bool = False, **plotly_kwargs) -> None:
+    """Plotly グラフを描く。``pinned`` のとき画面上部に固定できるよう高さを縮める。
+
+    グラフは常に ``st.container(key="pinned_chart_<key>")`` で囲む（固定の ON/OFF で
+    ウィジェットツリーの形を変えない）。固定するかどうかは ``pinned_chart_css()`` の
+    注入で決まる。``key`` は同一実行内で一意にすること。``plotly_kwargs`` を省略すると
+    ``PLOTLY_CHART_KWARGS``。
+    """
+    if pinned:
+        fig.update_layout(height=PINNED_CHART_HEIGHT)
+    with st.container(key=f"{PINNED_CHART_KEY_PREFIX}{key}"):
+        st.plotly_chart(fig, **(plotly_kwargs or PLOTLY_CHART_KWARGS))
 
 
 def filter_signal_by_selection(
