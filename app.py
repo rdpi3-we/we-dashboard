@@ -56,7 +56,7 @@ from modules.config import (
 from modules.utils import get_options
 from modules.data_loader import load_data
 from modules.org_basis import apply_org_basis
-from modules.member_loader import load_members
+from modules.member_loader import load_members, derive_leave_addresses
 from modules.signal_processing import (
     apply_signal_rating_calculations, format_individual_signal_data,
     get_signal_data, render_signal_table
@@ -200,15 +200,9 @@ if uploaded_file is not None:
                 st.rerun()
         st.stop()
 
-    # Load member list from members.yaml (source of truth for member status)
+    # Load member list from members.yaml (source of truth for member status).
+    # leave_addresses (転属・退職) is derived later, from the period-filtered data.
     member_df = load_members()
-
-    # Derive leave addresses from member_df (leave = retired/transferred)
-    leave_addresses = set()
-    if not member_df.empty and 'leave' in member_df.columns:
-        leave_addresses = set(
-            member_df[member_df['leave'] == 'leave']['mail_address'].dropna()
-        )
 
     # Compute latest_year_month from full comment data (before period filtering)
     latest_year_month = comment_df['year_month_dt'].max() if not comment_df.empty else None
@@ -381,6 +375,13 @@ if uploaded_file is not None:
         # ── 転属・退職メンバーを含む (checkbox) ──
         # Rendered here in app.py to guarantee execution order:
         # render → read value → filter DataFrames → call filter_helpers
+        # 転属・退職 = 表示期間内に行があるのに members.yaml の在籍・休職者に居ない人
+        # （members.yaml に退職者が載っていなくてよい。判定は derive_leave_addresses）。
+        # 該当者がいる期間のときだけチェックボックスを出す。
+        leave_addresses = derive_leave_addresses(
+            pd.concat([filtered_df['mail_address'], filtered_signal_df['mail_address']]).unique(),
+            member_df,
+        )
         include_leave = False
         if leave_addresses:
             if "include_leave_members" not in st.session_state:

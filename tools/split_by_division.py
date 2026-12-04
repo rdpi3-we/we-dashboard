@@ -4,10 +4,16 @@ Split EngagementMasterSS.xlsx into per-division Excel files.
 Each output file contains only the 'rating2' and 'comment' sheets,
 filtered to rows where current_division matches the target division.
 
-Leave members (leave == "leave") have their current_* fields cleared by
-Admin GAS, so current_division is empty for them.  Their rows are included
-in the division file that matches their division in members.yaml, so that
-the WE-Dashboard checkbox "転属・退職メンバーを含む" can display them.
+A file is written only for a division that has a row in the NEWEST month of the
+window (_active_divisions).  A division whose last respondent left earlier
+(e.g. an abolished division) gets no file, even if its leavers' rows still fall
+inside the 12-month window.
+
+Leave members (leave == "leave") whose current_division is empty (rows that
+Admin GAS cleared before 2026-09-06) are included in the file of the division
+they have in members.yaml, so that the WE-Dashboard checkbox
+"転属・退職メンバーを含む" can display them.  This applies only to divisions that
+get a file.
 
 Rows with no division in either current_division or members.yaml are skipped.
 Each output file is encrypted with a password read from .streamlit/secrets.toml.
@@ -126,15 +132,26 @@ def _apply_window(df: pd.DataFrame, window) -> pd.DataFrame:
 
 
 def _active_divisions(rating2: pd.DataFrame) -> list[str]:
-    """Divisions that have rating2 rows, in first-seen order (blank/NaN dropped).
+    """Divisions that have a rating2 row in the NEWEST month, in first-seen order
+    (blank/NaN dropped).
+
+    "Has a respondent now" is what decides whether a division gets a file: rows of
+    people who left earlier (an abolished division's leavers) stay inside the
+    12-month window but must not create a file of their own.  Without year/month
+    columns (or with no numeric month) every row counts.
 
     Expects a frame whose current_division was already normalized and windowed.
     """
+    if {"year", "month"} <= set(rating2.columns):
+        index = _month_index(rating2["year"], rating2["month"])
+        if index.notna().any():
+            rating2 = rating2[index == index.max()]
     return rating2["current_division"].dropna().unique().tolist()
 
 
 def list_active_divisions(source: Path = SOURCE_FILE, months: int = MONTHS_WINDOW) -> list[str]:
-    """The divisions split_by_division() writes an EngagementData-<division>.xlsx for.
+    """The divisions split_by_division() writes an EngagementData-<division>.xlsx for:
+    those with a row in the newest month of the window (see _active_divisions).
 
     Reads only rating2's year/month/current_division and applies the same
     normalization and the same MONTHS_WINDOW as split_by_division(). Other tools
@@ -187,14 +204,17 @@ def split_by_division(source: Path = SOURCE_FILE) -> None:
     leave_div_map = _load_leave_division_map()
     leave_divisions = set(leave_div_map.values())
     leave_count = len(leave_div_map)
-    print(f"Found {len(active_divisions)} active division(s): {active_divisions}")
+    print(f"Found {len(active_divisions)} active division(s) in the newest month: {active_divisions}")
     print(f"Found {leave_count} leave member(s) in members.yaml across "
           f"{len(leave_divisions)} division(s): {sorted(leave_divisions)}")
+    # A division with no respondent in the newest month (e.g. abolished) gets no file,
+    # even when members.yaml lists its leavers or its leavers' rows are inside the window.
+    inactive = sorted((set(data["rating2"]["current_division"].dropna()) | leave_divisions)
+                      - set(active_divisions))
+    if inactive:
+        print(f"  No file for division(s) with no row in the newest month: {inactive}")
 
-    # Union of all divisions (active + leave-member divisions)
-    all_divisions = list(dict.fromkeys(active_divisions + sorted(leave_divisions)))
-
-    for division in all_divisions:
+    for division in active_divisions:
         out_path = OUTPUT_DIR / f"EngagementData-{division}.xlsx"
 
         # Addresses of leave members belonging to this division
