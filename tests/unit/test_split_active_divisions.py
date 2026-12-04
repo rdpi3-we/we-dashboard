@@ -79,3 +79,51 @@ def test_split_still_includes_leave_member_rows_in_their_division(tmp_path, monk
         office.decrypt(buf)
     df = pd.read_excel(buf, sheet_name="rating2")
     assert sorted(df["mail_address"]) == ["a@x", "gone@x"]
+
+
+def _read_division_file(tmp_path, division, password="pw"):
+    import io
+    import msoffcrypto
+    with open(tmp_path / f"EngagementData-{division}.xlsx", "rb") as fh:
+        office = msoffcrypto.OfficeFile(fh)
+        office.load_key(password=password)
+        buf = io.BytesIO()
+        office.decrypt(buf)
+    return pd.read_excel(buf, sheet_name="rating2")
+
+
+def test_active_divisions_only_counts_the_newest_month():
+    """最新月に行が無い部門（廃止部門など）は、窓の途中の月に行があっても作成対象にしない。"""
+    df = pd.DataFrame({
+        "year": [2026, 2026, 2026], "month": [3, 11, 11],
+        "current_division": ["開発部門", "設計部門", "品質保証部門"],
+    })
+    assert sbd._active_divisions(df) == ["設計部門", "品質保証部門"]
+
+
+def test_list_active_divisions_excludes_division_that_only_has_older_rows_in_window(tmp_path):
+    """Admin が退職者の行を残すようになると、廃止部門（開発部門）の行が窓内に戻る。ファイルは作らない。"""
+    path = _master(tmp_path, [_r(2026, 3, "開発部門", "d@x"), _r(2026, 10, "設計部門", "a@x")])
+    assert sbd.list_active_divisions(path) == ["設計部門"]
+
+
+def test_split_does_not_create_file_for_abolished_division_whose_leavers_are_in_window(tmp_path, monkeypatch):
+    """退職者の行（current_division が廃止部門）が窓内にあっても、その部門のファイルは作らず、
+    members.yaml が退職者を持っていても同じ。他の部門のファイルにも混ぜない。"""
+    path = _master(tmp_path, [_r(2026, 3, "開発部門", "d@x"), _r(2026, 10, "設計部門", "a@x")])
+    monkeypatch.setattr(sbd, "OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr(sbd, "_load_password", lambda: "pw")
+    monkeypatch.setattr(sbd, "_load_leave_division_map", lambda: {"d@x": "開発部門"})
+    sbd.split_by_division(path)
+    assert sorted(p.name for p in tmp_path.glob("EngagementData-*.xlsx")) == ["EngagementData-設計部門.xlsx"]
+    assert list(_read_division_file(tmp_path, "設計部門")["mail_address"]) == ["a@x"]
+
+
+def test_split_keeps_leavers_rows_of_an_active_division(tmp_path, monkeypatch):
+    """現役の部門の退職者（最新月に行が無い）の行は、その部門のファイルに入る。"""
+    path = _master(tmp_path, [_r(2026, 3, "設計部門", "gone@x"), _r(2026, 10, "設計部門", "a@x")])
+    monkeypatch.setattr(sbd, "OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr(sbd, "_load_password", lambda: "pw")
+    monkeypatch.setattr(sbd, "_load_leave_division_map", lambda: {})
+    sbd.split_by_division(path)
+    assert sorted(_read_division_file(tmp_path, "設計部門")["mail_address"]) == ["a@x", "gone@x"]
