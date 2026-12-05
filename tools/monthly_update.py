@@ -6,9 +6,14 @@ Consolidates the four manual steps of the monthly data refresh into one script:
 1. Export the "Engagement Master" Google Spreadsheet to Engagement Master.xlsx
    (Drive API export, using the service account credentials already configured
    in .streamlit/secrets.toml for the response-sheet feature).
-2. Validate that the rating2/comment sheets contain rows for the expected
-   month (the month before the one this script runs in, matching Admin's
-   updateMaster() convention). Aborts before step 3 if the data is stale.
+2. Validate that the rating2/comment sheets contain rows for the target month
+   (--month YYYY-MM; default: the month before the one this script runs in,
+   matching Admin's updateMaster() convention) and that the target month is
+   the newest month in rating2 (split_by_division() windows on the newest
+   month, so a newer month would silently shift the output).  The export is
+   written to a temporary file first and only replaces Engagement Master.xlsx
+   once this validation passes; on failure Engagement Master.xlsx is left
+   untouched.  Aborts before step 3 if the data is stale.
 3. Run split_by_division() to regenerate the per-division EngagementData-*.xlsx
    files.
 4. Commit and push only EngagementData-品質保証部門.xlsx to GitHub main.
@@ -20,9 +25,13 @@ Requires .streamlit/secrets.toml to have ENGAGEMENT_MASTER_SHEET_ID set to the
 service account email in [gcp_service_account].
 
 Usage:
-    python tools/monthly_update.py
+    python tools/monthly_update.py                  # target month = previous month
+    python tools/monthly_update.py --month 2026-12  # target month explicitly
 """
 
+import argparse
+import os
+import re
 import subprocess
 import sys
 from datetime import date
@@ -69,6 +78,16 @@ def export_engagement_master(spreadsheet_id: str, out_path: Path = OUTPUT_FILE) 
     print(f"  Exported to {out_path}")
 
 
+def _parse_month(value: str) -> tuple[int, int]:
+    """Parse 'YYYY-MM' into (year, month). Raises argparse.ArgumentTypeError."""
+    m = re.fullmatch(r"(\d{4})-(\d{2})", value)
+    if not m or not 1 <= int(m.group(2)) <= 12:
+        raise argparse.ArgumentTypeError(
+            f"'{value}' は YYYY-MM 形式（例: 2026-12）で指定してください。"
+        )
+    return int(m.group(1)), int(m.group(2))
+
+
 def _expected_year_month(today: date) -> tuple[int, int]:
     """Previous month relative to today, matching Admin's updateMaster()."""
     if today.month == 1:
@@ -76,18 +95,37 @@ def _expected_year_month(today: date) -> tuple[int, int]:
     return today.year, today.month - 1
 
 
-def validate_latest_month(source: Path = OUTPUT_FILE, today: date | None = None) -> None:
-    """Raise ValueError if rating2/comment lack a row for the expected month."""
-    year, month = _expected_year_month(today or date.today())
+def validate_latest_month(
+    source: Path = OUTPUT_FILE,
+    today: date | None = None,
+    target: tuple[int, int] | None = None,
+) -> None:
+    """Raise ValueError unless the target month is present and is the newest month.
+
+    target defaults to the month before `today` (Admin's updateMaster() convention).
+    rating2 and comment must both have rows for it, and rating2 must have no
+    newer month: split_by_division() takes its 12-month window from the newest
+    rating2 month, so a newer month would shift the output away from the target.
+    """
+    year, month = target or _expected_year_month(today or date.today())
     for sheet in ["rating2", "comment"]:
         df = pd.read_excel(source, sheet_name=sheet)
         match = df[(df["year"] == year) & (df["month"] == month)]
         if match.empty:
             raise ValueError(
                 f"{sheet} シートに {year}-{month:02d} のデータが見つかりません。"
-                " Admin の updateMaster() が実行済みか確認してください。"
+                " Admin の updateMaster() が実行済みか、--month の指定が正しいか確認してください。"
             )
-    print(f"  {year}-{month:02d} のデータを rating2/comment 両方で確認しました。")
+        if sheet == "rating2":
+            newest = max(zip(df["year"].astype(int), df["month"].astype(int)))
+            if newest > (year, month):
+                raise ValueError(
+                    f"rating2 には {newest[0]}-{newest[1]:02d} のデータがあり、"
+                    f"対象月 {year}-{month:02d} が最新月ではありません。"
+                    " 部門別ファイルの窓は最新月で決まるため、このまま分割しません。"
+                    f" 対象月を {newest[0]}-{newest[1]:02d} にするか、Master の内容を確認してください。"
+                )
+    print(f"  {year}-{month:02d} のデータを rating2/comment 両方で確認しました（rating2 の最新月）。")
 
 
 def _git(*args: str, repo_root: Path = REPO_ROOT) -> subprocess.CompletedProcess:
@@ -150,7 +188,17 @@ def push_quality_assurance_division(repo_root: Path = REPO_ROOT) -> None:
     print(f"  {PUSH_TARGET_FILE} を GitHub に push しました。")
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(
+        description="Engagement Master のエクスポート → 検証 → 部門別分割 → push を一括実行"
+    )
+    parser.add_argument(
+        "--month", type=_parse_month, metavar="YYYY-MM",
+        help="対象月。省略時は実行日の前月。rating2 の最新月と一致している必要がある",
+    )
+    args = parser.parse_args(argv)
+    target = args.month or _expected_year_month(date.today())
+
     secrets = _load_secrets()
     spreadsheet_id = secrets.get("ENGAGEMENT_MASTER_SHEET_ID")
     if not spreadsheet_id:
@@ -158,11 +206,18 @@ def main() -> None:
             "ENGAGEMENT_MASTER_SHEET_ID が .streamlit/secrets.toml に設定されていません。"
         )
 
-    print("Step 1/4: Engagement Master を Google Sheets からエクスポート...")
-    export_engagement_master(spreadsheet_id)
+    tmp_path = OUTPUT_FILE.with_name(".Engagement Master.export.xlsx")
+    try:
+        print("Step 1/4: Engagement Master を Google Sheets からエクスポート...")
+        export_engagement_master(spreadsheet_id, tmp_path)
 
-    print("Step 2/4: 最新月のデータを検証...")
-    validate_latest_month()
+        print(f"Step 2/4: 対象月 {target[0]}-{target[1]:02d} のデータを検証...")
+        validate_latest_month(tmp_path, target=target)
+        os.replace(tmp_path, OUTPUT_FILE)
+        print(f"  {OUTPUT_FILE.name} を更新しました。")
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink()
 
     print("Step 3/4: 部門別データに分割...")
     split_by_division()
