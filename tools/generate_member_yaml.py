@@ -24,8 +24,9 @@ Source file resolution (highest priority first):
     1. --source argument, if given
     2. ../WorkEngagementSystem/SpreadSheet/MemberSS.xlsx (sibling project's
        source-of-truth snapshot — the normal case; no copy step required)
-    3. ./Member.xlsx (legacy fallback, kept for environments where the
-       WorkEngagementSystem sibling folder is not checked out)
+    (No other fallback. Local copies of Google Sheets are read from
+    WorkEngagementSystem/SpreadSheet/ only; run tools/refresh_spreadsheets.py there
+    to refresh it.)
 
 MemberSS.xlsx always contains a 'members' sheet plus other sheets
 (members_history, and per-fiscal-year snapshots 'members in FYxx'). The
@@ -52,7 +53,6 @@ HISTORY_SHEET_NAME = 'members_history'
 # Candidate source paths, in priority order (excluding an explicit --source).
 DEFAULT_SOURCE_CANDIDATES = [
     PROJECT_ROOT.parent / 'WorkEngagementSystem' / 'SpreadSheet' / 'MemberSS.xlsx',
-    PROJECT_ROOT / 'Member.xlsx',
 ]
 
 OUTPUT_COLUMNS = ['mail_address', 'member_name', 'division', 'department', 'section', 'team', 'project', 'grade', 'leave']

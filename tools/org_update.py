@@ -51,7 +51,6 @@ GROUP_ORDER_JSON = PROJECT_ROOT / 'group_order_config.json'
 
 MEMBER_SS_CANDIDATES = [
     PROJECT_ROOT.parent / 'WorkEngagementSystem' / 'SpreadSheet' / 'MemberSS.xlsx',
-    PROJECT_ROOT / 'Member.xlsx',
 ]
 
 # group_order_config.json keys that are pure display order and safe to
