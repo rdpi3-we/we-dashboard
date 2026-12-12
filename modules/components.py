@@ -18,7 +18,7 @@ from modules.config import (
     PLOTLY_CHART_KWARGS, PINNED_CHART_HEIGHT, PINNED_CHART_KEY_PREFIX,
 )
 from modules.privilege_manager import filter_dataframe_by_scope
-from modules.utils import GROUP_ORDER_MAP
+from modules.utils import GROUP_ORDER_MAP, shift_asof_month
 import sys
 if sys.platform in ("darwin", "win32"):
     from modules.response_manager_local import (
@@ -56,18 +56,57 @@ def pinned_chart_css(theme_type: Optional[str] = None) -> str:
 </style>"""
 
 
-def render_chart(fig, key: str, pinned: bool = False, **plotly_kwargs) -> None:
+def render_chart(fig, key: str, pinned: bool = False, footer=None, **plotly_kwargs) -> None:
     """Plotly グラフを描く。``pinned`` のとき画面上部に固定できるよう高さを縮める。
 
     グラフは常に ``st.container(key="pinned_chart_<key>")`` で囲む（固定の ON/OFF で
     ウィジェットツリーの形を変えない）。固定するかどうかは ``pinned_chart_css()`` の
     注入で決まる。``key`` は同一実行内で一意にすること。``plotly_kwargs`` を省略すると
     ``PLOTLY_CHART_KWARGS``。
+
+    ``footer`` は引数なしの callable。同じ container の内側・グラフの下で呼ばれるので、
+    固定中もグラフと一緒に画面上部に残る（個人タブの基準月スライダー）。
+    footer 内のウィジェットの key に ``pinned_chart_`` を含めないこと（CSS セレクタに誤ヒットする）。
     """
     if pinned:
         fig.update_layout(height=PINNED_CHART_HEIGHT)
     with st.container(key=f"{PINNED_CHART_KEY_PREFIX}{key}"):
         st.plotly_chart(fig, **(plotly_kwargs or PLOTLY_CHART_KWARGS))
+        if footer is not None:
+            footer()
+
+
+ASOF_MONTH_KEY = "individual_asof_month"
+
+
+def _shift_asof_month_cb(options, step):
+    """◀ ▶ ボタンの on_click。ウィジェット生成前に走るのでスライダーのキーへ書き込める。"""
+    st.session_state[ASOF_MONTH_KEY] = shift_asof_month(
+        options, st.session_state.get(ASOF_MONTH_KEY), step
+    )
+
+
+def render_asof_month_selector(options) -> None:
+    """個人タブの基準月（スライダー＋前後ボタン）。値は ``individual_asof_month`` に入る。
+
+    ``options`` は ``asof_month_options()`` の結果。呼び出し側がウィジェット生成前に
+    ``resolve_asof_month()`` で session_state を確定させておくこと。
+    """
+    if not options:
+        return
+    if len(options) == 1:
+        st.caption(f"基準月: {options[0]}")
+        return
+    current = st.session_state.get(ASOF_MONTH_KEY, options[-1])
+    col_prev, col_slider, col_next = st.columns([1, 12, 1], vertical_alignment="bottom")
+    with col_prev:
+        st.button("◀", key="individual_asof_prev", on_click=_shift_asof_month_cb,
+                  args=(options, -1), disabled=current == options[0])
+    with col_slider:
+        st.select_slider("基準月", options=options, key=ASOF_MONTH_KEY)
+    with col_next:
+        st.button("▶", key="individual_asof_next", on_click=_shift_asof_month_cb,
+                  args=(options, 1), disabled=current == options[-1])
 
 
 def filter_signal_by_selection(

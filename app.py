@@ -82,7 +82,7 @@ from modules.components import (
     prepare_comment_data, apply_grouping_filters,
     render_action_candidates, render_concern_section, render_comment_section,
     render_comments_and_signals, filter_signal_by_selection,
-    render_chart, pinned_chart_css
+    render_chart, pinned_chart_css, render_asof_month_selector
 )
 
 # ページ設定
@@ -248,7 +248,7 @@ if uploaded_file is not None:
 - **評価（評価別比率）**：高い／中間／低い比率棒グラフ
 - **評価（レーダーチャート）**：構成要素別レーダーチャート
 - **分布**：平均／最大／最小／四分位の統計表示と点数別ヒストグラム
-- **個人**：個人の時系列表示とアクション用シグナル（主要な分析値）
+- **個人**：個人の時系列表示とアクション用シグナル（主要な分析値）。「基準月」スライダーで、グラフ・シグナル・コメントの最新年月を表示期間内で変更できます（◀ ▶ で 1 か月ずつ移動）
         """)
     else:
         # =====================================================================
@@ -1034,10 +1034,30 @@ if uploaded_file is not None:
 
             # Render individual's data
             if selected_individual:
-                fig_ind = create_individual_trend(individual_df, selected_individual)
-                render_chart(fig_ind, "individual", pin_charts)
+                # 基準月（グラフ・計測値・シグナル・コメントの最新年月）。サイドバー期間内から選ぶ。
+                # ウィジェット（グラフ直下）より前に session_state を確定させる。
+                from modules.utils import asof_month_options, resolve_asof_month
+                asof_options = asof_month_options(available_months, start_dt, end_dt)
+                asof_period = (start_dt.strftime('%Y-%m'), end_dt.strftime('%Y-%m'))
+                asof_label = resolve_asof_month(
+                    asof_options,
+                    st.session_state.get("individual_asof_month"),
+                    asof_period,
+                    st.session_state.get("_individual_asof_period"),
+                    st.session_state.get("reset_local_filters", False),
+                )
+                st.session_state["individual_asof_month"] = asof_label
+                st.session_state["_individual_asof_period"] = asof_period
+                asof_dt = pd.Timestamp(f"{asof_label}-01")
 
-                ind_data = individual_df[individual_df['name'] == selected_individual]
+                ind_view_df = individual_df[individual_df['year_month_dt'] <= asof_dt]
+                fig_ind = create_individual_trend(ind_view_df, selected_individual)
+                render_chart(
+                    fig_ind, "individual", pin_charts,
+                    footer=lambda: render_asof_month_selector(asof_options),
+                )
+
+                ind_data = ind_view_df[ind_view_df['name'] == selected_individual]
 
                 individual_mail_lookup = df[df['name'] == selected_individual]
                 individual_mail = individual_mail_lookup['mail_address'].iloc[0] if not individual_mail_lookup.empty and 'mail_address' in individual_mail_lookup.columns else None
@@ -1098,19 +1118,19 @@ if uploaded_file is not None:
                     st.dataframe(wave_data, **DATAFRAME_KWARGS)
 
                 # Signal section (between 計測値 and コメント)
-                st.subheader("シグナル")
+                st.subheader(f"シグナル（{asof_label}）")
 
                 try:
                     individual_signal = tab_signal_df[
                         (tab_signal_df['name'] == selected_individual) &
-                        (tab_signal_df['year_month_dt'] == end_dt)
+                        (tab_signal_df['year_month_dt'] == asof_dt)
                     ]
 
                     if individual_signal.empty:
-                        st.info(f"{end_dt.strftime('%Y-%m')}のシグナルデータがありません")
+                        st.info(f"{asof_label}のシグナルデータがありません")
                     else:
                         if len(individual_signal) > 1:
-                            st.warning(f"注意: {selected_individual}の{end_dt.strftime('%Y-%m')}データが{len(individual_signal)}件あります。最初のレコードを表示しています。")
+                            st.warning(f"注意: {selected_individual}の{asof_label}データが{len(individual_signal)}件あります。最初のレコードを表示しています。")
 
                         individual_signal = apply_signal_rating_calculations(individual_signal)
 
@@ -1150,6 +1170,7 @@ if uploaded_file is not None:
                 if individual_mail:
                     individual_comments = filtered_comment_df[
                         (filtered_comment_df['mail_address'] == individual_mail)
+                        & (filtered_comment_df['year_month_dt'] <= asof_dt)
                     ].copy()
 
                     has_concern = privilege_mgr.has_feature_access(current_privilege, "気になった出来事や気づき")
@@ -1169,7 +1190,7 @@ if uploaded_file is not None:
                             )
                             concern_data = individual_comments[individual_comments['concern'].notna()][['year_month', 'year_month_dt', 'concern']].copy()
                             if concern_period == "直近1ヶ月":
-                                concern_data = concern_data[concern_data['year_month_dt'] == end_dt]
+                                concern_data = concern_data[concern_data['year_month_dt'] == asof_dt]
                             if not concern_data.empty:
                                 concern_data = concern_data.sort_values('year_month', ascending=False)
                                 for _, row in concern_data.iterrows():
@@ -1190,7 +1211,7 @@ if uploaded_file is not None:
                             )
                             comment_data = individual_comments[individual_comments['comment'].notna()][['year_month', 'year_month_dt', 'comment']].copy()
                             if share_period == "直近1ヶ月":
-                                comment_data = comment_data[comment_data['year_month_dt'] == end_dt]
+                                comment_data = comment_data[comment_data['year_month_dt'] == asof_dt]
                             if not comment_data.empty:
                                 import sys
                                 if sys.platform in ("darwin", "win32"):
@@ -1382,7 +1403,7 @@ else:
     - **評価（評価別比率）**：高い／中間／低い比率棒グラフ
     - **評価（レーダーチャート）**：構成要素別レーダーチャート
     - **分布**：平均／最大／最小／四分位の統計表示と点数別ヒストグラム
-    - **個人**：個人の時系列表示とアクション用シグナル（主要な分析値）
+    - **個人**：個人の時系列表示とアクション用シグナル（主要な分析値）。「基準月」スライダーで、グラフ・シグナル・コメントの最新年月を表示期間内で変更できます（◀ ▶ で 1 か月ずつ移動）
     """)
 
 # フッター
