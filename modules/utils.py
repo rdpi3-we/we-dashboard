@@ -227,3 +227,34 @@ def render_grouping_selector(tab_key: str, grouping_options: list) -> str:
     )
 
     return grouping_choice
+
+
+# ── 個人タブの基準月（docs/SESSION_STATE_PATTERNS.md §2.2） ──────────────
+
+def asof_month_options(available_months, start_dt, end_dt):
+    """サイドバー期間（start_dt〜end_dt）に入る年月を昇順の "YYYY-MM" で返す。"""
+    import pandas as pd
+    months = pd.to_datetime(pd.Series(list(available_months))).dropna()
+    start = pd.Timestamp(start_dt)
+    end = pd.Timestamp(end_dt)
+    in_range = months[(months >= start) & (months <= end)]
+    return sorted({m.strftime('%Y-%m') for m in in_range})
+
+
+def resolve_asof_month(options, stored, period, last_period, reset):
+    """基準月を決める。リセット・期間変更・選択肢に無い値のときは終了月（options[-1]）に戻す。"""
+    if not options:
+        return None
+    if reset or period != last_period or stored not in options:
+        return options[-1]
+    return stored
+
+
+def shift_asof_month(options, current, step):
+    """基準月を step か月（選択肢上の位置）だけ動かす。両端で止まる。"""
+    if not options:
+        return None
+    if current not in options:
+        return options[-1]
+    idx = options.index(current) + step
+    return options[max(0, min(idx, len(options) - 1))]

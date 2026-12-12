@@ -99,3 +99,44 @@ def test_radar_kwargs_are_passed_through(calls):
     components.render_chart(_fig(), "eval_radar_no_group", True,
                             width="stretch", config=RADAR_CHART_CONFIG)
     assert calls["plotly"][0][1] == {"width": "stretch", "config": RADAR_CHART_CONFIG}
+
+
+@pytest.mark.parametrize("pinned", [False, True])
+def test_footer_is_drawn_inside_the_container_after_the_chart(monkeypatch, pinned):
+    """footer（個人タブの基準月スライダー）はグラフと同じ container の内側・グラフの後で呼ばれる。
+
+    外側で呼ぶと固定（sticky）の対象から外れ、固定中にスライダーだけ流れてしまう。
+    """
+    events = []
+
+    class _Ctx:
+        def __enter__(self):
+            events.append("enter")
+            return self
+
+        def __exit__(self, *exc):
+            events.append("exit")
+            return False
+
+    monkeypatch.setattr(components.st, "container", lambda key=None, **kw: _Ctx())
+    monkeypatch.setattr(components.st, "plotly_chart", lambda fig, **kw: events.append("chart"))
+
+    components.render_chart(_fig(), "individual", pinned, footer=lambda: events.append("footer"))
+    assert events == ["enter", "chart", "footer", "exit"]
+
+
+def test_no_footer_draws_only_the_chart(monkeypatch):
+    """footer 省略時（他タブの既存呼び出し）はグラフだけを描く。"""
+    events = []
+
+    class _Ctx:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(components.st, "container", lambda key=None, **kw: _Ctx())
+    monkeypatch.setattr(components.st, "plotly_chart", lambda fig, **kw: events.append("chart"))
+    components.render_chart(_fig(), "ts")
+    assert events == ["chart"]
